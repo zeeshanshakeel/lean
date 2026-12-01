@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Lean">
+  <meta name="theme-color" content="#FFFFFF">
+  <title>Lean</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter+Tight:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main id="app" class="app" aria-live="polite"></main>
+
+  <nav id="nav" class="nav" aria-label="Main" hidden>
+    <button class="nav-btn" data-act="tab" data-tab="today" aria-label="Today"></button>
+    <button class="nav-btn" data-act="tab" data-tab="trends" aria-label="Trends"></button>
+    <button class="nav-add" data-act="openAdd" aria-label="Log something"></button>
+    <button class="nav-btn" data-act="tab" data-tab="coach" aria-label="Coach"></button>
+    <button class="nav-btn" data-act="tab" data-tab="more" aria-label="More"></button>
+  </nav>
+
+  <div id="sheet" class="sheet-root"></div>
+  <div id="toast" class="toast" role="status"></div>
+
+  <input id="camInput" type="file" accept="image/*" capture="environment" hidden>
+  <input id="libInput" type="file" accept="image/*" hidden>
+  <input id="importInput" type="file" accept="application/json,.json" hidden>
+
+  <script src="js/util.js"></script>
+  <script src="js/data.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/calc.js"></script>
+  <script src="js/goals.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/coach.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/flows.js"></script>
+  <script src="js/views.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
