@@ -3,10 +3,11 @@
 
 const LS2 = 'lean.v2', LS1 = 'lean.v1';
 const DEFAULT_SETTINGS = { geminiKey: '', geminiModel: 'gemini-flash-lite-latest', mode: 'normal', share_meds_with_ai: false };
+const DEFAULT_PREFS = { tone: 'fun', roman_urdu: false, faith_phrases: false, halal: false, vegetarian: false, lactose_intolerant: false, allergies: '', cooking: '', health_notes: '' };
 const DEFAULT_TARGETS = { kcal_min: 1800, kcal_max: 2000, kcal_floor: 1500, protein_g_min: 120, protein_g_max: 140, cardio_min_per_day: 60, lifting_per_week: 3, steps: 9000, water_l: 2.75, sleep_h: 7.5 };
 
 function blankState() {
-  return { v: 2, user: null, settings: { ...DEFAULT_SETTINGS }, food_entries: [], factor_meals_library: [], factor_boxes: [], workouts: [], weigh_ins: [], measurements: [], daily_habits: [], coach_notes: [], chat: [], my_foods: [], meds: null, flags: {}, goal_log: [] };
+  return { v: 2, user: null, settings: { ...DEFAULT_SETTINGS }, food_entries: [], factor_meals_library: [], factor_boxes: [], workouts: [], weigh_ins: [], measurements: [], daily_habits: [], coach_notes: [], chat: [], my_foods: [], meds: null, flags: {}, goal_log: [], action_log: [], onboard: null };
 }
 function normalize(s) {
   const b = blankState();
@@ -16,6 +17,10 @@ function normalize(s) {
   if (out.user) out.user = { units: 'kg', activity: 1.2, halal: true, ...out.user, targets: { ...DEFAULT_TARGETS, ...(out.user.targets || {}) }, goals: { pace_kg_wk: 0.5, areas: ['Full body'], objective: '', ...(out.user.goals || {}) } };
   // Old fixed phases → a focus the user can change any time (Phase 2 was the bulk).
   if (out.user && !out.user.goals.focus) out.user.goals.focus = out.user.goals.phase === 2 ? 'build' : 'recomp';
+  // Coach style per person. Users from before this setting keep the original voice (Roman Urdu, faith phrases, halal).
+  if (out.user) out.user.prefs = { ...DEFAULT_PREFS, tone: out.settings.mode === 'bot' ? 'blunt' : 'fun', roman_urdu: true, faith_phrases: true, halal: out.user.halal !== false, lactose_intolerant: !!out.user.lactose_intolerant, ...(out.user.prefs || {}) };
+  // Workout calories are counted exactly as entered (the old 0.8 "machine factor" is gone).
+  if (!out.flags.exact_burn) { for (const w of out.workouts) if (w.kcal_entered > 0) w.kcal_used = Math.round(w.kcal_entered); out.flags.exact_burn = true; }
   return out;
 }
 
@@ -30,7 +35,7 @@ function migrateV1(o) {
   const at = (k, h) => { const d = parseKey(k); d.setHours(h); return d.toISOString(); };
   for (const [k, d] of Object.entries(o.days || {})) {
     for (const f of d.food || []) s.food_entries.push({ id: f.id || uid(), ts: at(k, 12), meal: f.meal || 'snack', source: 'other', name: f.name, kcal: f.kcal, protein_g: f.protein || 0, carbs_g: null, fat_g: null, estimated: true, photo: f.photo, detail: f.detail });
-    for (const e of d.ex || []) s.workouts.push({ id: e.id || uid(), ts: at(k, 18), type: 'cardio', activity: e.type, duration_min: e.min || 0, met: null, kcal_entered: e.kcal, kcal_used: Math.round(e.kcal * MACHINE_FACTOR), intensity: 'moderate', notes: '', sets: [] });
+    for (const e of d.ex || []) s.workouts.push({ id: e.id || uid(), ts: at(k, 18), type: 'cardio', activity: e.type, duration_min: e.min || 0, met: null, kcal_entered: e.kcal, kcal_used: Math.round(e.kcal), intensity: 'moderate', notes: '', sets: [] });
     if (d.water) s.daily_habits.push({ date: k, water_l: d.water / 1000 });
   }
   for (const [k, w] of Object.entries(o.weights || {})) s.weigh_ins.push({ id: uid(), ts: at(k, 7), source: 'manual', weight_kg: w, comparable: true });

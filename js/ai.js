@@ -7,7 +7,7 @@ const hasAI = () => !!(S.settings.geminiKey || '').trim();
    numbers, ~1 to 5 s, zero failures. Full Flash, 3.8 Flash and Pro failed most calls on the free tier, so they're left out. */
 const GEMINI_FALLBACKS = ['gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
 
-async function gemini({ prompt, img, system, history, json = true, temperature = 0.2 }) {
+async function gemini({ prompt, img, system, history, json = true, temperature = 0.2, raw = false }) {
   const key = (S.settings.geminiKey || '').trim();
   if (!key) throw new Error('NOKEY');
   const chosen = (S.settings.geminiModel || DEFAULT_SETTINGS.geminiModel).trim();
@@ -39,7 +39,7 @@ async function gemini({ prompt, img, system, history, json = true, temperature =
   }
   const j = await res.json();
   const txt = (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
-  if (!json) { if (!txt.trim()) throw new Error('The AI sent an empty reply. Try again.'); return txt; }
+  if (!json || raw) { if (!txt.trim()) throw new Error('The AI sent an empty reply. Try again.'); return txt; }
   const m = txt.match(/[[{][\s\S]*[\]}]/);
   if (!m) throw new Error('The AI reply couldn’t be read. Try again.');
   return JSON.parse(m[0]);
@@ -76,4 +76,32 @@ async function aiScaleShot(img) {
 Reply with JSON only, using null for anything not shown:
 {"datetime":"YYYY-MM-DDTHH:MM" or null,"weight_kg":number|null,"bmi":number|null,"body_fat_pct":number|null,"metabolic_age":number|null,"fat_free_kg":number|null,"subcutaneous_fat_pct":number|null,"visceral_fat":number|null,"body_water_pct":number|null,"skeletal_muscle_pct":number|null,"bone_mass_kg":number|null,"bmr_kcal":number|null,"muscle_mass_kg":number|null,"protein_pct":number|null}
 If weights are shown in lb, convert to kg (divide by 2.20462). datetime is the measurement time shown on screen, in local time.` });
+}
+
+/* The coach chat: one call per message, so it stays light on the free tier. Returns { reply, chips, actions }. */
+/* Forgiving JSON reader: code fences, text around the object, trailing commas, raw line breaks inside strings. */
+function parseLooseJSON(txt) {
+  let t = String(txt || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
+  try { return JSON.parse(t); } catch (e) { /* keep trying */ }
+  const a = t.indexOf('{'), b = t.lastIndexOf('}');
+  if (a >= 0 && b > a) t = t.slice(a, b + 1);
+  try { return JSON.parse(t); } catch (e) { /* keep trying */ }
+  let out = '', inStr = false, esc = false;
+  for (const ch of t) {
+    if (inStr) { if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') inStr = false; else if (ch === '\n') { out += '\\n'; continue; } else if (ch === '\r') continue; }
+    else if (ch === '"') inStr = true;
+    out += ch;
+  }
+  return JSON.parse(out.replace(/,\s*([}\]])/g, '$1'));
+}
+async function aiCoach(system, contents) {
+  // JSON mode without a strict schema: tested on the free Flash-Lite models, a big schema made replies slow and garbled.
+  let r = null, txt = '';
+  for (let attempt = 0; attempt < 2 && !r; attempt++) {
+    txt = await gemini({ system, history: contents, json: true, raw: true, temperature: attempt ? 0.2 : 0.5 });
+    try { r = parseLooseJSON(txt); } catch (e) { gemini.lastBad = txt; }
+  }
+  if (!r) { if (!/^\s*[\[{]/.test(txt)) return { reply: txt.trim(), chips: [], actions: [] }; throw new Error('The AI reply couldn’t be read. Try again.'); }
+  if (Array.isArray(r)) r = { reply: '', actions: r };
+  return { reply: String(r.reply ?? r.message ?? r.text ?? ''), chips: (Array.isArray(r.chips) ? r.chips : []).map(x => String(x).slice(0, 60)).filter(Boolean).slice(0, 4), actions: Array.isArray(r.actions) ? r.actions : [] };
 }

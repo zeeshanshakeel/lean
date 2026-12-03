@@ -13,11 +13,11 @@ const focusKey = () => FOCUS[S.user?.goals?.focus] ? S.user.goals.focus : 'recom
 const focusName = (f = focusKey()) => FOCUS[f]?.name || f;
 
 /* Maintenance = learned burn (BMR × activity, adapted to real data) + average workout burn. */
-function maintenance() { const c = calc(); return c.base + (c.weekLogged ? sumBy(c.week, 'exUsed') / 7 : 300); }
+function maintenance(exPerDay) { const c = calc(); return c.base + (exPerDay != null ? exPerDay : c.weekLogged ? sumBy(c.week, 'exUsed') / 7 : 300); }
 
 /* Suggested daily targets for a focus, from today's maintenance and trend weight. Never below the floor. */
-function suggestTargets(focus = focusKey()) {
-  const m = maintenance(), w = calc().trend || 75, fl = T().kcal_floor;
+function suggestTargets(focus = focusKey(), exPerDay) {
+  const m = maintenance(exPerDay), w = calc().trend || 75, fl = T().kcal_floor;
   const kc = { lose: [-600, -400], recomp: [-350, -150], build: [200, 300], maintain: [-100, 100] }[focus] || [-350, -150];
   const pr = { lose: [1.6, 1.8], recomp: [1.8, 2.2], build: [1.7, 2.0], maintain: [1.6, 1.8] }[focus] || [1.8, 2.2];
   const kmin = Math.max(fl, r10(m + kc[0])), kmax = Math.max(kmin + 100, r10(m + kc[1]));
@@ -29,6 +29,7 @@ const GOAL_FIELDS = {
   focus: { at: 'g', label: 'Focus', kind: 'focus' },
   areas: { at: 'g', label: 'Focus areas', kind: 'areas' },
   objective: { at: 'g', label: 'Objective', kind: 'text' },
+  training_plan: { at: 'g', label: 'Training plan', kind: 'text', max: 800 },
   kcal_min: { at: 't', label: 'Calories min', min: 800, max: 6000, unit: 'kcal' },
   kcal_max: { at: 't', label: 'Calories max', min: 800, max: 6000, unit: 'kcal' },
   kcal_floor: { at: 't', label: 'Calorie floor', min: 1200, max: 3000, unit: 'kcal', pageOnly: true },
@@ -82,7 +83,7 @@ function applyGoalChanges(raw, source = 'chat', strict = false) {
     if (f.pageOnly && source !== 'page') { if (num(rv) !== t0[k]) errors.push('The calorie floor is a safety line. You can change it yourself on the Goals page.'); continue; }
     if (f.kind === 'focus') { const v = normFocus(rv); if (v) box[k] = v; else errors.push(`I didn’t recognise the focus “${rv}”.`); continue; }
     if (f.kind === 'areas') { const v = normAreas(rv); if (v.length) box[k] = v; continue; }
-    if (f.kind === 'text') { box[k] = String(rv ?? '').trim().slice(0, 300); continue; }
+    if (f.kind === 'text') { box[k] = String(rv ?? '').trim().slice(0, f.max || 300); continue; }
     if (f.kind === 'date') {
       if (rv == null || rv === '') { box[k] = null; continue; }
       const s = String(rv).slice(0, 10);
@@ -98,6 +99,11 @@ function applyGoalChanges(raw, source = 'chat', strict = false) {
   // Switching focus from the chat without numbers: the app fills in the suggested targets itself (so they're always exact).
   const NUM_T = ['kcal_min', 'kcal_max', 'protein_g_min', 'protein_g_max', 'lifting_per_week'];
   if (source !== 'page' && g.focus !== g0.focus && !NUM_T.some(k => k in raw)) Object.assign(t, suggestTargets(g.focus));
+  // A new focus with an old goal weight pointing the wrong way (e.g. "build" but goal below today's weight): point it the right way.
+  if (source !== 'page' && g.focus !== g0.focus && !('weight_kg' in raw)) {
+    const now = calc().trend, f = { build: 1.04, lose: 0.94, recomp: 0.97, maintain: 1 }[g.focus];
+    if ((g.focus === 'build' && !(g.weight_kg > now)) || ((g.focus === 'lose' || g.focus === 'recomp') && !(g.weight_kg < now)) || g.focus === 'maintain') g.weight_kg = Math.round(now * f * 10) / 10;
+  }
   // Keep calorie and protein ranges sensible. One number = the top of the range, same width as before.
   const kw = Math.max(100, (t0.kcal_max - t0.kcal_min) || 200), pw = Math.max(10, (t0.protein_g_max - t0.protein_g_min) || 20);
   if ('kcal_max' in raw && !('kcal_min' in raw) && t.kcal_max !== t0.kcal_max) t.kcal_min = t.kcal_max - kw;
@@ -136,7 +142,7 @@ function goalVal(k, v) {
   if (v == null || v === '' || (Array.isArray(v) && !v.length)) return 'none';
   if (f.kind === 'focus') return focusName(v);
   if (f.kind === 'areas') return v.join(', ');
-  if (f.kind === 'text') return `“${v.length > 60 ? v.slice(0, 60) + '…' : v}”`;
+  if (f.kind === 'text') { const one = String(v).replace(/\s*\n\s*/g, ' · '); return `“${one.length > 70 ? one.slice(0, 70) + '…' : one}”`; }
   if (f.kind === 'date') return dateLabel(v, { month: 'short', day: 'numeric', year: 'numeric' });
   if (f.w) return `${fmtW(v)} ${wu()}`;
   return `${f.dec ? (+v).toFixed(1).replace(/\.0$/, '') : fmt(v)}${f.unit ? ' ' + f.unit : ''}`;

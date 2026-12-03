@@ -22,10 +22,8 @@ function weighByDay() {
 function viewSetup() {
   if (!UI.pf.__setup) UI.pf = { __setup: true, name: '', units: 'kg', sex: 'm', age: '', height_cm: '', weight: '', goal: '', focus: 'recomp' };
   const d = UI.pf;
-  return `<div class="setup-hero"><img class="logo" src="icon.svg" alt=""><h1>Lean</h1><p>Food, training and your scale in one place. Everything stays on this phone.</p></div>
-  <section class="sec first">${cap('Have a plan file?')}
-    <button class="btn ghost" data-act="importData" style="margin-top:4px">${IS.doc} Load my plan file</button></section>
-  <section class="sec">${cap('Or set up by hand')}
+  return `<header class="top"><button class="backbtn" data-act="setupBack">${IS.left}Back</button><h1>Set up by hand</h1><span></span></header>
+  <section class="sec first">
     ${field('s-n', 'First name', d.name, 'data-f="name" autocomplete="given-name"')}
     <div class="field"><label>Focus</label>${chips('focus', Object.entries(FOCUS).map(([k, f]) => [k, f.name, f.blurb]), d.focus, 'col')}</div>
     <div class="field"><label>Sex <span class="dim">(for the BMR formula)</span></label>${chips('sex', [['m', 'Male'], ['f', 'Female']], d.sex)}</div>
@@ -98,8 +96,8 @@ function foodRow(e) {
 }
 function woRow(w) {
   const act = ACTIVITIES.find(a => a.id === w.activity);
-  const name = w.type === 'lifting' ? `Lifting${w.sets?.length ? ` · ${[...new Set(w.sets.map(s => s.exercise))].length} exercises` : ''}` : (act?.short || w.activity || 'Cardio');
-  return ln(`${esc(name)} · ${w.duration_min || 0} min`, `−${fmt(w.kcal_used)}`, { act: 'editWo', data: `data-id="${w.id}"`, cls: 'item' });
+  const name = w.type === 'lifting' ? `Lifting${w.sets?.length ? ` · ${[...new Set(w.sets.map(s => s.exercise))].length} exercises` : ''}` : (w.label || act?.short || w.activity || 'Cardio');
+  return ln(`${esc(name)} · ${w.duration_min || 0} min${w.distance_km ? ` · ${fmtDist(w.distance_km, w.distance_unit)}` : ''}`, `−${fmt(w.kcal_used)}`, { act: 'editWo', data: `data-id="${w.id}"`, cls: 'item' });
 }
 
 /* ---------- charts ---------- */
@@ -231,18 +229,81 @@ function goalBar() {
   return `<button class="goalbar" id="goalbar" data-act="tab" data-tab="goals"><span class="cap">Goal</span><span class="gtxt">${esc(focusName())}${areas.length ? ` · ${esc(areas.join(', '))}` : ''} · ${fmt(t.kcal_min)}–${fmt(t.kcal_max)} kcal · ${t.protein_g_min} g</span><span class="go">${IS.right}</span></button>`;
 }
 function chatIntro() {
-  return `<div class="msg model">${esc(noDash(`Salam ${uname()}! Ask me anything about your food, training or numbers. You can also change your plan right here: “set calories to 2200”, “switch to build muscle”, “focus on arms and chest”.${hasAI() ? '' : ' (Offline for now. Add a free Gemini key in Settings for full chat.)'}`))}</div>`;
+  return `<div class="msg model">${esc(voice(`Salam ${uname()}! I’m your coach and I can do everything in the app for you. Send me a photo of your food, tell me a workout or your weight, ask anything, or change your plan right here.${hasAI() ? '' : ' (Offline for now. Add a free Gemini key in More → Settings → AI for photos and full chat.)'}`))}</div>`;
+}
+/* The chat input: + (camera, photos, file), a preview of what's attached, the coach's quick replies, the text box. */
+function chatDock(onb) {
+  return `<div class="dock${onb ? ' onb' : ''}">
+    <div class="chips chat-chips" id="qchips">${quickChips()}</div>
+    <div id="attprev">${attachHtml()}</div>
+    <div class="chatbar">
+      <div class="attwrap"><button class="attbtn" data-act="attachMenu" aria-label="Add a photo or file">${I.plus}</button>
+        <div class="attmenu" id="attmenu" hidden><button data-act="attachCam">${IS.camera}<span>Camera</span></button><button data-act="attachLib">${IS.image}<span>Photos</span></button><button data-act="attachDoc">${IS.doc}<span>File</span></button></div></div>
+      <textarea id="chatIn" data-f="msg" rows="1" placeholder="${onb ? 'Type your answer' : 'Message your coach'}" aria-label="Message"></textarea>
+      <button class="sendbtn" data-act="send" aria-label="Send">${I.send}</button>
+    </div>
+  </div>`;
 }
 function viewCoach() {
-  const cc = [['coachNote', 'checkin', 'Check-in'], ['coachNote', 'weekly', 'Weekly review'], ['ask', 'What should I eat now?', 'What to eat?'], ['ask', 'How am I doing?', 'How am I doing?'],
-    ['prefill', 'Set my calories to ', 'Change calories'], ['prefill', 'Switch my focus to ', 'Change focus'], ['prefill', 'Focus on ', 'Focus areas']];
   return `<header class="top"><h1>Coach</h1><button class="pill" data-act="toggleMode">${isBot() ? 'Bot mode' : 'Normal'}</button></header>
   ${goalBar()}
   <div class="chat" id="chat">${S.chat.length ? S.chat.slice(-40).map(msgHtml).join('') : chatIntro()}</div>
-  <div class="dock">
-    <div class="chips chat-chips">${cc.map(([a, v, l]) => `<button class="chip" data-act="${a}" ${a === 'coachNote' ? `data-v="${v}"` : `data-q="${esc(v)}"`}>${esc(l)}</button>`).join('')}</div>
-    <div class="chatbar"><textarea id="chatIn" data-f="msg" rows="1" placeholder="Message your coach" aria-label="Message"></textarea><button class="sendbtn" data-act="send" aria-label="Send">${I.send}</button></div>
-  </div>`;
+  ${chatDock(false)}`;
+}
+
+/* ---------- first run ---------- */
+function viewWelcome() {
+  return `<div class="setup-hero"><img class="logo" src="icon.svg" alt=""><h1>Lean</h1><p>Your own AI coach for food, training and progress. Free, private, and everything stays on this phone.</p></div>
+  <section class="sec first">
+    <button class="btn" data-act="setupStart">${I.chat} Set up with the coach</button>
+    <p class="small muted center" style="margin-top:10px">About 3 minutes. The coach asks a few questions and builds your plan.</p>
+    <button class="btn ghost" data-act="importData">${IS.doc} I have a plan file</button>
+    <button class="linkbtn" data-act="setupManual">Set up by hand instead</button>
+  </section>`;
+}
+function viewKey() {
+  return `<header class="top"><button class="backbtn" data-act="setupBack">${IS.left}Back</button><h1>One quick step</h1><span></span></header>
+  <p class="muted">Your coach runs on Google’s free AI. You need a free key, once. It takes about a minute and no card is needed.</p>
+  <section class="sec">
+    ${ln('1', 'Tap “Get my free key” and sign in with Google', { cls: 'step' })}
+    ${ln('2', 'Tap “Create API key”, then Copy', { cls: 'step' })}
+    ${ln('3', 'Come back here and tap Paste', { cls: 'step' })}
+    <a class="btn ghost" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get my free key ↗</a>
+    <div class="keyrow"><input id="okey" type="password" placeholder="Paste your key here" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Gemini API key"><button class="btn sm ghost" data-act="keyPaste">Paste</button></div>
+    <button class="btn" data-act="keySave">Continue</button>
+    <p id="okeyMsg" class="small muted" style="margin-top:10px" aria-live="polite"></p>
+    <p class="tiny dim">The key stays on this phone. Only your messages to the coach are sent to Google’s AI.</p>
+  </section>
+  <button class="linkbtn" data-act="setupManual">No thanks, set up by hand</button>`;
+}
+function viewOnboard() {
+  const list = chatList();
+  return `<header class="top"><h1>Let’s get you set up</h1><button class="pill" data-act="setupManual">Skip</button></header>
+  <div class="chat" id="chat">${list.map(msgHtml).join('')}</div>
+  ${list.length > 2 ? '<button class="linkbtn" data-act="onboardRestart">Start over</button>' : ''}
+  ${chatDock(true)}`;
+}
+function viewReady() {
+  const u = S.user, t = u.targets, g = u.goals, c = calc(), p = S.onboard?.plan || {};
+  return `<div class="setup-hero"><h1>Your plan, ${esc(u.name)}</h1><p>${esc(focusName())}${g.objective ? ` · ${esc(g.objective)}` : ''}</p></div>
+  <section class="sec first">${cap('Every day')}
+    ${ln('Calories', `<b>${fmt(t.kcal_min)}–${fmt(t.kcal_max)}</b> kcal`)}
+    ${ln('Protein', `${t.protein_g_min}–${t.protein_g_max} g`)}
+    ${t.cardio_min_per_day ? ln('Cardio', `${t.cardio_min_per_day} min`) : ''}
+    ${ln('Steps', fmt(t.steps))}
+    ${ln('Strength training', `${t.lifting_per_week}× a week`)}
+  </section>
+  <section class="sec">${cap('Your numbers')}
+    ${p.bmr ? ln('BMR (burn at rest)', `${fmt(p.bmr)} kcal`) : ''}
+    ${p.maint ? ln('Maintenance', `≈ ${fmt(p.maint)} kcal`) : ''}
+    ${ln('Weight now', `${fmtW(c.trend)} ${wu()}`)}
+    ${g.weight_kg ? ln('Goal weight', `${fmtW(g.weight_kg)} ${wu()}`) : ''}
+    ${c.goalDate && focusKey() !== 'maintain' ? ln('Goal date', esc(dateLabel(c.goalDate, { month: 'short', day: 'numeric', year: 'numeric' }))) : ''}
+  </section>
+  ${g.training_plan ? `<section class="sec">${cap('Training plan')}<p class="plan">${esc(g.training_plan)}</p></section>` : ''}
+  ${(p.notes || []).map(n => `<p class="note static">${esc(n)}</p>`).join('')}
+  <p class="small muted" style="margin-top:22px">Change anything any time, just tell the coach.</p>
+  <button class="btn" data-act="readyGo">Let’s go</button>`;
 }
 
 /* ---------- More ---------- */
@@ -263,7 +324,7 @@ function viewMore() {
 function viewGoals() {
   const u = S.user, t = u.targets, g = u.goals;
   if (!UI.pf.__goals) {
-    UI.pf = { __goals: true, focus: focusKey(), areas: [...(g.areas?.length ? g.areas : ['Full body'])], objective: g.objective || '', g_target_date: g.target_date || '' };
+    UI.pf = { __goals: true, focus: focusKey(), areas: [...(g.areas?.length ? g.areas : ['Full body'])], objective: g.objective || '', training_plan: g.training_plan || '', g_target_date: g.target_date || '' };
     for (const [k, f] of Object.entries(GOAL_FIELDS)) if (!f.kind) { const v = (f.at === 't' ? t : g)[k]; UI.pf[(f.at === 't' ? 't_' : 'g_') + k] = v == null ? '' : f.w ? +toDisp(v).toFixed(1) : v; }
   }
   const f = UI.pf;
@@ -276,6 +337,7 @@ function viewGoals() {
   <section class="sec">${cap('Focus')}${chips('focus', Object.entries(FOCUS).map(([k, x]) => [k, x.name, x.blurb]), f.focus, 'col')}</section>
   <section class="sec">${cap('Focus areas')}<div class="chips">${AREAS.map(a => `<button class="chip${f.areas.includes(a) ? ' on' : ''}" data-act="toggleArea" data-v="${esc(a)}" aria-pressed="${f.areas.includes(a)}">${esc(a)}</button>`).join('')}</div></section>
   <section class="sec">${cap('What you want')}<textarea data-f="objective" rows="2" placeholder="In your words. e.g. flat stomach, bigger arms, look sharp by summer" aria-label="Your objective">${esc(f.objective)}</textarea></section>
+  <section class="sec">${cap('Training plan')}<textarea data-f="training_plan" rows="4" placeholder="e.g. Mon, Wed, Fri: full-body strength 45 min. Daily: 30 min walk." aria-label="Training plan">${esc(f.training_plan)}</textarea></section>
   <section class="sec">${cap('Daily targets')}
     <div id="sugg">${suggHtml(f.focus)}</div>
     <div class="grid2">${fld('t_kcal_min', 'Calories min', 'inputmode="numeric"')}${fld('t_kcal_max', 'Calories max', 'inputmode="numeric"')}</div>
@@ -344,7 +406,8 @@ function viewSettings() {
     <div class="grid2">${tf('height_cm', 'Height (cm)')}${tf('activity', 'Activity (BMR ×)')}</div>
     <button class="btn sm ghost" data-act="saveProfile" style="margin-top:12px">Save profile</button></section>
   <section class="sec">${cap('Coach')}
-    ${chips('mode', [['normal', 'Normal'], ['bot', 'Bot mode (blunt)']], s.mode)}
+    ${chips('tone', [['fun', 'Fun'], ['calm', 'Calm'], ['blunt', 'Blunt']], u.prefs?.tone || 'fun')}
+    ${[['roman_urdu', 'Mix in Roman Urdu'], ['faith_phrases', 'Use Inshallah, Mashallah…'], ['halal', 'Halal food only'], ['vegetarian', 'Vegetarian'], ['lactose_intolerant', 'Lactose intolerant']].map(([k, l]) => `<label class="row small" style="margin-top:12px;gap:10px"><input type="checkbox" class="cb" data-act="togglePref" data-k="${k}" ${u.prefs?.[k] ? 'checked' : ''}><span>${l}</span></label>`).join('')}
     <label class="row small" style="margin-top:14px;gap:10px;align-items:flex-start"><input type="checkbox" class="cb" data-act="toggleMedsAI" ${s.share_meds_with_ai ? 'checked' : ''}><span>Let the AI coach see my medication note <span class="dim">(off by default)</span></span></label>
     ${ln('Medication note', 'open ›', { act: 'meds', cls: 'more' })}</section>
   <section class="sec">${cap('AI')}

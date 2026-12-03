@@ -1,6 +1,6 @@
 // Offline support: keeps the app working without internet once it has loaded once.
-const CACHE = 'lean-v10';
-const JS = ['util', 'data', 'store', 'calc', 'goals', 'ai', 'coach', 'ui', 'flows', 'views', 'main'].map(n => `./js/${n}.js`);
+const CACHE = 'lean-v11';
+const JS = ['util', 'data', 'store', 'calc', 'goals', 'ai', 'coach', 'ui', 'flows', 'actions', 'views', 'main'].map(n => `./js/${n}.js`);
 const ASSETS = ['./', './index.html', './styles.css', ...JS, './manifest.webmanifest', './icon.svg', './icon-180.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

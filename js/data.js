@@ -75,8 +75,28 @@ const ACTIVITIES = [
   { id: 'elliptical', name: 'Elliptical, moderate', short: 'Elliptical', met: 5.0, kind: 'cardio' },
   { id: 'run6', name: 'Running, 6 mph', short: 'Run', met: 9.8, kind: 'cardio' },
   { id: 'lift', name: 'Weight lifting', short: 'Lifting', met: 3.5, metHard: 6.0, kind: 'lifting' },
+  // More activities the coach can log from chat (not shown as chips unless picked).
+  { id: 'run', name: 'Running', short: 'Run', met: 9.8, kind: 'cardio', extra: true },
+  { id: 'swim', name: 'Swimming, moderate', short: 'Swim', met: 7.0, kind: 'cardio', extra: true },
+  { id: 'hiit', name: 'HIIT / circuit', short: 'HIIT', met: 8.0, kind: 'cardio', extra: true },
+  { id: 'hike', name: 'Hiking', short: 'Hike', met: 6.0, kind: 'cardio', extra: true },
+  { id: 'stairs', name: 'Stair climber', short: 'Stairs', met: 9.0, kind: 'cardio', extra: true },
+  { id: 'row', name: 'Rowing machine, moderate', short: 'Row', met: 7.0, kind: 'cardio', extra: true },
+  { id: 'yoga', name: 'Yoga / pilates', short: 'Yoga', met: 3.0, kind: 'cardio', extra: true },
+  { id: 'dance', name: 'Dancing / zumba', short: 'Dance', met: 5.5, kind: 'cardio', extra: true },
+  { id: 'sports', name: 'Sports (football, tennis, badminton…)', short: 'Sports', met: 7.0, kind: 'cardio', extra: true },
+  { id: 'other', name: 'Other workout', short: 'Workout', met: 5.0, kind: 'cardio', extra: true },
 ];
-const MACHINE_FACTOR = 0.8; // machines and watches overestimate
+/* MET for walking/running from speed (Compendium), else the activity's own value. */
+function metFor(id, mph, intensity) {
+  const a = ACTIVITIES.find(x => x.id === id) || ACTIVITIES.find(x => x.id === 'other');
+  if (mph > 0 && /^(run|run6|walk_mod|walk_brisk)$/.test(id)) {
+    const t = mph < 3 ? 3.0 : mph < 3.5 ? 3.5 : mph < 4.2 ? 4.3 : mph < 4.8 ? 6.0 : mph < 5.5 ? 8.3 : mph < 6.5 ? 9.8 : mph < 7.5 ? 11.0 : 11.8;
+    return t;
+  }
+  if (id === 'lift') return intensity === 'vigorous' || intensity === 'hard' ? 6.0 : 3.5;
+  return a.met * (intensity === 'easy' ? 0.8 : intensity === 'hard' ? 1.2 : 1);
+}
 
 const LIFTS = ['Squats', 'Bench press', 'Push-ups', 'Rows', 'Lunges', 'Shoulder press', 'Planks', 'Barbell / EZ curls', 'Incline dumbbell curls', 'Hammer curls', 'Close-grip bench', 'Dips', 'Rope pushdowns', 'Overhead tricep ext.'];
 

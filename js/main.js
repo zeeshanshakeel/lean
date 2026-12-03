@@ -4,7 +4,15 @@
 const SUB = { goals: 1, log: 1, body: 1, settings: 1, report: 1 };
 function render() {
   const app = $('#app'), nav = $('#nav');
-  if (!S.user) { nav.hidden = true; app.innerHTML = viewSetup(); return; }
+  if (!S.user) {
+    nav.hidden = true;
+    const step = UI.setup || (S.onboard?.chat?.length > 1 && hasAI() ? 'onboard' : 'welcome');
+    app.innerHTML = ({ welcome: viewWelcome, key: viewKey, onboard: viewOnboard, manual: viewSetup }[step] || viewWelcome)();
+    app.classList.toggle('coach-pad', step === 'onboard');
+    if (step === 'onboard') { hydratePhotos(app); requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight)); }
+    return;
+  }
+  if (UI.tab === 'ready') { nav.hidden = true; app.classList.remove('coach-pad'); app.innerHTML = viewReady(); return; }
   nav.hidden = false;
   autoWeekly();
   const navTab = SUB[UI.tab] ? 'more' : UI.tab;
@@ -27,65 +35,131 @@ function autoWeekly() {
   S.chat.push({ role: 'model', text, ts: new Date().toISOString() }); save();
 }
 
-/* ---------- chat ---------- */
-const SET_RE = /`{0,3}\s*<<\s*SET\s*(\{[\s\S]*?\})\s*>>\s*`{0,3}/i;
+/* ---------- chat (the coach, and the one-time onboarding for new users) ---------- */
+const chatList = () => S.user ? S.chat : (S.onboard ||= { chat: [] }).chat;
+const nowIso = () => new Date().toISOString();
 function msgHtml(m) {
   if (m.kind === 'change') {
-    const live = S.goal_log.some(x => x.id === m.id);
-    return `<div class="msg change"><div class="cap">${live ? 'Updated' : 'Undone'}</div>${m.text.split('\n').map(l => `<div class="chg">${esc(l)}</div>`).join('')}${live ? `<button class="undo" data-act="undoChange" data-id="${esc(m.id)}">Undo</button>` : ''}</div>`;
+    const live = !!m.id && (S.action_log.some(x => x.id === m.id) || S.goal_log.some(x => x.id === m.id));
+    return `<div class="msg change"><div class="cap">${!m.id || live ? esc(m.title || 'Updated') : 'Undone'}</div>${m.text.split('\n').map(l => `<div class="chg">${esc(l)}</div>`).join('')}${live ? `<button class="undo" data-act="undoChange" data-id="${esc(m.id)}">Undo</button>` : ''}</div>`;
   }
-  return `<div class="msg ${m.role}">${esc(m.text)}</div>`;
+  if (!m.text && !m.photo && !m.doc) return '';
+  const media = m.photo ? `<img class="mphoto" data-photo="${esc(m.photo)}" alt="Photo you sent">` : '';
+  const doc = m.doc ? `<div class="mdoc">${IS.doc}<span>${esc(m.doc)}</span></div>` : '';
+  return `<div class="msg ${m.role}${m.photo ? ' hasphoto' : ''}">${media}${doc}${m.text ? `<div>${esc(m.text)}</div>` : ''}</div>`;
+}
+/* The coach's suggested replies after its last message, then (in the normal chat) the usual shortcuts. */
+function quickChips() {
+  const list = chatList(), last = list[list.length - 1];
+  const ai = last && last.role === 'model' && !last.kind && Array.isArray(last.chips) ? last.chips : [];
+  const aiHtml = ai.map(c => `<button class="chip ai" data-act="ask" data-q="${esc(c)}">${esc(c)}</button>`).join('');
+  if (!S.user) return aiHtml;
+  const base = [['coachNote', 'checkin', 'Check-in'], ['coachNote', 'weekly', 'Weekly review'], ['ask', 'What should I eat now?', 'What to eat?'], ['ask', 'How am I doing?', 'How am I doing?'], ['prefill', 'Set my calories to ', 'Change calories'], ['prefill', 'Switch my focus to ', 'Change focus']];
+  return aiHtml + base.map(([a, v, l]) => `<button class="chip" data-act="${a}" ${a === 'coachNote' ? `data-v="${v}"` : `data-q="${esc(v)}"`}>${esc(l)}</button>`).join('');
 }
 function drawChat(typing) {
   const ch = $('#chat'); if (!ch) return;
-  ch.innerHTML = (S.chat.length ? S.chat.slice(-40).map(msgHtml).join('') : chatIntro()) + (typing ? '<div class="msg model typing"><i></i><i></i><i></i></div>' : '');
+  const list = chatList();
+  ch.innerHTML = (list.length ? list.slice(-40).map(msgHtml).join('') : chatIntro()) + (typing ? '<div class="msg model typing"><i></i><i></i><i></i></div>' : '');
+  const q = $('#qchips'); if (q) q.innerHTML = typing ? '' : quickChips();
+  hydratePhotos(ch);
   window.scrollTo(0, document.body.scrollHeight);
 }
-function pushChange(res) {
-  if (!res) return;
-  if (res.applied?.length) S.chat.push({ role: 'model', kind: 'change', id: res.id, text: describeChanges(res.applied).join('\n'), ts: new Date().toISOString() });
-  if (res.errors?.length) S.chat.push({ role: 'model', text: noDash(res.errors.join(' ')), ts: new Date().toISOString() });
+function attachHtml() {
+  const a = UI.attach; if (!a) return '';
+  return `<div class="attprev">${a.photoId ? `<img src="${a.thumb}" alt="">` : `<span class="docic">${IS.doc}</span>`}<span class="grow">${a.photoId ? 'Photo ready. Add a note or just send.' : esc(a.doc.name)}</span><button class="rm" data-act="attachClear" aria-label="Remove attachment">${IS.x}</button></div>`;
 }
+function drawAttach() { const el = $('#attprev'); if (el) el.innerHTML = attachHtml(); }
+/* What the AI sees: recent messages as text, attached files as text, and the newest photo as an image. */
+function chatContents(list, att) {
+  const msgs = list.slice(S.user ? -16 : -40), lastMsg = msgs[msgs.length - 1], out = [];
+  for (const m of msgs) {
+    const role = m.role === 'user' ? 'user' : 'model';
+    if (m.kind === 'change') continue; // what the app did is already in the data the coach sees
+    let txt = role === 'model' ? JSON.stringify({ reply: m.text || '', actions: m.actions || [] }) : (m.text || '');
+    if (m.photo && m !== lastMsg) txt = `[sent a photo] ${txt}`;
+    if (m.docText) txt += `\n\n[Attached file "${m.doc}"]:\n${m.docText}`;
+    if (!txt.trim()) txt = m.photo ? '(photo)' : '';
+    if (!txt) continue;
+    if (out.length && out[out.length - 1].role === role) out[out.length - 1].parts.push({ text: txt }); else out.push({ role, parts: [{ text: txt }] });
+  }
+  if (att?.big && out.length) out[out.length - 1].parts.push({ inline_data: { mime_type: 'image/jpeg', data: att.big.split(',')[1] } });
+  while (out.length && out[0].role !== 'user') out.shift();
+  return out;
+}
+const offlineActions = text => { const a = parseLogCommand(text) || [], g = parseGoalCommand(text); if (g) a.push({ type: 'set_goals', ...g }); return a.length ? a : null; };
 async function sendChat(text) {
-  text = text.trim(); if (!text || UI.chatBusy) return;
-  const low = text.toLowerCase(); let modeMsg = null;
-  if (/\bbot mode\b/.test(low)) { S.settings.mode = 'bot'; modeMsg = 'Bot mode on. Blunt answers only.'; }
-  else if (/\bnormal mode\b/.test(low)) { S.settings.mode = 'normal'; modeMsg = 'Normal mode, bhai. Back to the fun version.'; }
-  S.chat.push({ role: 'user', text, ts: new Date().toISOString() }); save();
+  text = String(text || '').trim();
+  const att = UI.attach;
+  if ((!text && !att) || UI.chatBusy) return;
+  const onboarding = !S.user, list = chatList(), low = text.toLowerCase();
+  let modeMsg = null;
+  if (!onboarding && /\bbot mode\b/.test(low)) { S.settings.mode = 'bot'; modeMsg = 'Bot mode on. Blunt answers only.'; }
+  else if (!onboarding && /\bnormal mode\b/.test(low)) { S.settings.mode = 'normal'; modeMsg = 'Normal mode. Back to the fun version.'; }
+  const msg = { role: 'user', text, ts: nowIso() };
+  if (att?.photoId) msg.photo = att.photoId;
+  if (att?.doc) { msg.doc = att.doc.name; msg.docText = att.doc.text; }
+  list.push(msg); UI.attach = null; drawAttach(); save();
   const pill = $('[data-act=toggleMode]'); if (pill) pill.textContent = isBot() ? 'Bot mode' : 'Normal';
   UI.chatBusy = true; drawChat(true);
-  const local = parseGoalCommand(text);
-  let reply = '', res = null;
+  let reply = '', chips = [], res = null, done = false, aiActions = [];
   if (hasAI()) {
     try {
-      const hist = [];
-      for (const m of S.chat.slice(-16)) { const role = m.role === 'user' ? 'user' : 'model', txt = m.kind === 'change' ? `(App applied: ${m.text.replace(/\n/g, '; ')})` : m.text; if (hist.length && hist[hist.length - 1].role === role) hist[hist.length - 1].parts[0].text += '\n' + txt; else hist.push({ role, parts: [{ text: txt }] }); }
-      while (hist.length && hist[0].role !== 'user') hist.shift();
-      reply = String(await gemini({ system: coachSystem(), history: hist, json: false, temperature: 0.6 }));
-      const m = reply.match(SET_RE);
-      if (m) {
-        reply = reply.replace(SET_RE, '').replace(/<<\s*SET[\s\S]*$/i, '').trim();
-        let obj = null; try { obj = JSON.parse(m[1]); } catch (e) { /* ignore a malformed line */ }
-        if (obj) res = applyGoalChanges(obj, 'chat');
-      } else if (local) { res = applyGoalChanges(local, 'chat'); res.errors = []; } // AI forgot the SET line; the AI already explained any refusal
+      const sys = onboarding ? onboardSystem() : coachSystem(), contents = chatContents(list, att);
+      let r = await aiCoach(sys, contents);
+      // Said it was done but sent no actions: ask once more for the actions, so the app really fills in what the coach claims.
+      if (!onboarding && !r.actions.length && /\b(logged|added|saved|updated|removed|deleted|changed|set|switched|recorded)\b/i.test(r.reply)) {
+        const r2 = await aiCoach(sys, [...contents, { role: 'model', parts: [{ text: JSON.stringify({ reply: r.reply, actions: [] }) }] }, { role: 'user', parts: [{ text: '(App note: your reply says it was done, but no actions arrived, so nothing changed in the app. Reply again with the actions included.)' }] }]);
+        if (r2.actions.length) r = r2;
+      }
+      reply = r.reply; chips = r.chips; aiActions = r.actions;
+      if (onboarding) {
+        const fin = r.actions.find(a => a && a.type === 'complete_onboarding');
+        if (fin) { const out = completeOnboarding(fin); if (out.error) reply = `${reply}\n\n${out.error}`.trim(); else done = true; }
+      } else {
+        res = applyActions(r.actions, { photoId: att?.photoId });
+        // The AI answered but forgot to change the plan the user clearly asked for ("set calories to 2200").
+        if (!res.lines.length && !res.errors.length && !res.screen) { const g = parseGoalCommand(text); if (g) { res = applyActions([{ type: 'set_goals', ...g }]); res.errors = []; } }
+      }
     } catch (e) {
       reply = `Couldn’t reach the AI (${e.message}).`;
-      if (local) res = applyGoalChanges(local, 'chat'); else reply += `\n\n${localReply(text)}`;
+      if (!onboarding) { const local = offlineActions(text); if (local) res = applyActions(local, { photoId: att?.photoId }); else reply += `\n\n${localReply(text)}`; }
     }
-  } else if (local) { res = applyGoalChanges(local, 'chat'); reply = res.applied.length ? (isBot() ? 'Done.' : pickStable(['Done, bhai.', 'Sorted.', 'Updated. Your plan, your rules.'], text)) : ''; }
-  else reply = modeMsg || localReply(text);
-  if (reply) S.chat.push({ role: 'model', text: noDash(plainText(reply)), ts: new Date().toISOString() });
-  pushChange(res);
-  if (S.chat.length > 120) S.chat = S.chat.slice(-120);
-  UI.chatBusy = false; save(); drawChat(false);
-  const gb = $('#goalbar'); if (gb && res?.applied?.length) gb.outerHTML = goalBar();
+  } else if (onboarding) reply = 'I need the free key to chat. Tap Back to add it, or Skip to set up by hand.';
+  else {
+    const local = offlineActions(text);
+    if (local) { res = applyActions(local, { photoId: att?.photoId }); reply = res.lines.length ? (isBot() ? 'Done.' : voice(pickStable(['Done, bhai.', 'Logged.', 'Sorted.'], text))) : ''; }
+    else if (att?.photoId) reply = 'Reading photos needs your free Gemini key (More → Settings → AI). For now, tell me what it was and roughly how much.';
+    else reply = modeMsg || localReply(text);
+  }
+  UI.chatBusy = false;
+  if (done) { if (reply) { S.chat.unshift({ role: 'model', text: noDash(plainText(reply)), ts: nowIso() }); save(); } UI.tab = 'ready'; render(); window.scrollTo(0, 0); return; }
+  const target = chatList();
+  if (reply || res?.lines?.length) target.push({ role: 'model', text: noDash(plainText(reply)), chips, actions: aiActions.slice(0, 8), ts: nowIso() });
+  if (res?.lines?.length) target.push({ role: 'model', kind: 'change', title: 'Done', id: res.id, text: res.lines.join('\n'), ts: nowIso() });
+  if (res?.errors?.length) target.push({ role: 'model', text: noDash(res.errors.join(' ')), ts: nowIso() });
+  if (S.user && S.chat.length > 120) S.chat = S.chat.slice(-120);
+  save(); drawChat(false);
+  const gb = $('#goalbar'); if (gb && res?.lines?.length) gb.outerHTML = goalBar();
+  if (res?.screen) { UI.tab = res.screen; UI.pf = {}; render(); window.scrollTo(0, 0); }
 }
-function postCoach(text) { S.chat.push({ role: 'model', text, ts: new Date().toISOString() }); save(); drawChat(false); }
+function postCoach(text) { S.chat.push({ role: 'model', text, ts: nowIso() }); save(); drawChat(false); }
+function onboardGreeting() {
+  S.onboard ||= { chat: [] };
+  if (!S.onboard.chat.length) S.onboard.chat.push({ role: 'model', ts: nowIso(), chips: [], text: 'Hi! I’m your Lean coach. I’ll ask a few quick questions, then build your plan: calories, protein and workouts. It takes about 3 minutes.\n\nYou can type, send a photo, or tap + to attach notes about yourself (like a memory.md file) and I’ll read them.\n\nFirst, what should I call you?' });
+  save();
+}
+async function readDoc(file) {
+  const text = await file.text();
+  try { const j = JSON.parse(text); if (j && j.app === 'lean' && j.state) { if (await importFile(file)) { UI.pf = {}; UI.tab = 'today'; UI.setup = null; render(); toast(S.user?.name ? `Loaded. Salam, ${S.user.name}!` : 'Loaded'); } return; } } catch (e) { /* not a Lean file */ }
+  UI.attach = { doc: { name: file.name.slice(0, 60), text: text.slice(0, 60000) } }; drawAttach(); $('#chatIn')?.focus();
+}
 
 /* ---------- photos ---------- */
 async function handlePhoto(file) {
   const mode = UI.camMode; UI.camMode = null;
   let imgs; try { imgs = await fileToImages(file); } catch (e) { toast('Couldn’t read that photo.'); return; }
+  if (mode === 'chat') { const id = 'c_' + uid(); await idb.put(id, imgs.big); photoCache.set(id, imgs.big); UI.attach = { photoId: id, big: imgs.big, thumb: imgs.thumb }; drawAttach(); $('#chatIn')?.focus(); return; }
   if (mode === 'meal') return startMealPhoto(imgs.big, imgs.thumb);
   if (mode === 'label') return labelFlow(imgs.big);
   if (mode === 'scale') return scaleShotFlow(imgs.big);
@@ -154,6 +228,7 @@ const A = {
     if (k === 'addEx' || k === 'dur') { /* action chips, no toggled state */ } else $$('.chip', g).forEach(c => { c.classList.toggle('on', c === el); c.setAttribute('aria-pressed', c === el); });
     if (k === 'meal') UI.meal = v;
     if (!inSheet && k === 'mode') { S.settings.mode = v; save(); toast(v === 'bot' ? 'Bot mode on' : 'Normal mode'); return; }
+    if (!inSheet && k === 'tone' && S.user) { S.user.prefs.tone = v; S.settings.mode = v === 'blunt' ? 'bot' : 'normal'; save(); toast('Coach style saved'); return; }
     (inSheet ? UI.sf : UI.pf)[k] = v;
     (inSheet ? UI.sChip : UI.pChip)?.(k, v, el);
   },
@@ -318,9 +393,30 @@ const A = {
     }
   },
   undoChange: el => {
-    if (!undoGoalChange(el.dataset.id)) return;
-    drawChat(false); const gb = $('#goalbar'); if (gb) gb.outerHTML = goalBar(); toast('Change undone');
+    const id = el.dataset.id; if (!(undoAction(id) || undoGoalChange(id))) return;
+    drawChat(false); const gb = $('#goalbar'); if (gb) gb.outerHTML = goalBar(); toast('Undone');
   },
+  attachMenu: () => { const m = $('#attmenu'); if (m) m.hidden = !m.hidden; },
+  attachCam: () => { $('#attmenu').hidden = true; pickPhoto('chat'); },
+  attachLib: () => { $('#attmenu').hidden = true; pickPhoto('chat', true); },
+  attachDoc: () => { $('#attmenu').hidden = true; const i = $('#docInput'); i.value = ''; i.click(); },
+  attachClear: () => { UI.attach = null; drawAttach(); },
+
+  /* first run: welcome → free key → onboarding chat → plan */
+  setupStart: () => { if (hasAI()) { onboardGreeting(); UI.setup = 'onboard'; } else UI.setup = 'key'; render(); },
+  setupManual: () => { UI.setup = 'manual'; UI.pf = {}; render(); window.scrollTo(0, 0); },
+  setupBack: () => { UI.setup = 'welcome'; render(); window.scrollTo(0, 0); },
+  keyPaste: async () => { try { const t = (await navigator.clipboard.readText()).trim(); if (t) $('#okey').value = t; else toast('Clipboard is empty. Copy the key first.'); } catch (e) { toast('Long-press the box and tap Paste.'); } },
+  keySave: async () => {
+    const v = ($('#okey').value || '').trim(), m = $('#okeyMsg');
+    if (!v) { toast('Paste your key first'); return; }
+    S.settings.geminiKey = v; save(); m.textContent = 'Checking…';
+    try { await gemini({ prompt: 'Reply with JSON only: {"ok":true}' }); onboardGreeting(); UI.setup = 'onboard'; render(); }
+    catch (e) { m.textContent = e.message; S.settings.geminiKey = ''; save(); }
+  },
+  onboardRestart: () => { if (!confirm('Start the chat over?')) return; S.onboard = { chat: [] }; onboardGreeting(); render(); },
+  readyGo: () => { UI.tab = 'today'; UI.day = todayKey(); render(); window.scrollTo(0, 0); },
+  togglePref: el => { S.user.prefs[el.dataset.k] = !!el.checked; save(); toast('Saved'); },
   send: () => { const i = $('#chatIn'); const v = i.value; i.value = ''; i.style.height = ''; sendChat(v); },
 
   /* goals page */
@@ -333,7 +429,7 @@ const A = {
   },
   useSuggested: () => { const s = suggestTargets(UI.pf.focus || focusKey()); for (const [k, v] of Object.entries(s)) UI.pf['t_' + k] = v; render(); toast('Filled in. Save to keep it.'); },
   goalsSave: () => {
-    const f = UI.pf, raw = { focus: f.focus, areas: f.areas, objective: f.objective ?? '', target_date: f.g_target_date || null };
+    const f = UI.pf, raw = { focus: f.focus, areas: f.areas, objective: f.objective ?? '', training_plan: f.training_plan ?? '', target_date: f.g_target_date || null };
     for (const [k, fd] of Object.entries(GOAL_FIELDS)) {
       if (fd.kind) continue;
       const v = f[(fd.at === 't' ? 't_' : 'g_') + k];
@@ -375,7 +471,7 @@ const A = {
     const male = d.sex !== 'f', bmr = 10 * w + 6.25 * h - 5 * age + (male ? 5 : -161), floor = male ? 1500 : 1200, maint = bmr * 1.2 + 300;
     const off = { lose: [-600, -400], recomp: [-350, -150], build: [200, 300], maintain: [-100, 100] }[focus];
     const kmin = Math.max(floor, r10(maint + off[0])), kmax = Math.max(kmin + 100, r10(maint + off[1]));
-    S.user = normalize({ user: { name: (d.name || '').trim(), age, sex: male ? 'm' : 'f', height_cm: h, units: 'kg', activity: 1.2, halal: true, start_date: todayKey(),
+    S.user = normalize({ user: { name: (d.name || '').trim(), age, sex: male ? 'm' : 'f', height_cm: h, units: 'kg', activity: 1.2, halal: false, start_date: todayKey(), prefs: { ...DEFAULT_PREFS },
       targets: { ...DEFAULT_TARGETS, kcal_min: kmin, kcal_max: kmax, kcal_floor: floor, protein_g_min: r5(1.6 * w), protein_g_max: r5(2.0 * w), cardio_min_per_day: 30, steps: 8000, lifting_per_week: focus === 'lose' || focus === 'maintain' ? 3 : 4 },
       goals: { focus, areas: ['Full body'], objective: '', start_weight_kg: w, weight_kg: g, start_body_fat_pct: null, body_fat_pct: male ? 15 : 22, waist_cm_max: Math.round(h * 0.5), pace_kg_wk: 0.5 } } }).user;
     addWeighIn({ ts: new Date().toISOString(), weight_kg: w });
@@ -416,6 +512,8 @@ document.addEventListener('keydown', e => {
 });
 $('#camInput').addEventListener('change', e => { const f = e.target.files?.[0]; if (f) handlePhoto(f); else UI.camMode = null; });
 $('#libInput').addEventListener('change', e => { const f = e.target.files?.[0]; if (f) handlePhoto(f); else UI.camMode = null; });
+$('#docInput').addEventListener('change', e => { const f = e.target.files?.[0]; if (f) readDoc(f); });
+document.addEventListener('click', e => { const m = $('#attmenu'); if (m && !m.hidden && !e.target.closest('.attwrap')) m.hidden = true; }, true);
 $('#importInput').addEventListener('change', async e => {
   const f = e.target.files?.[0]; if (!f) return;
   if (await importFile(f)) { UI.pf = {}; UI.tab = 'today'; UI.day = todayKey(); render(); window.scrollTo(0, 0); toast(S.user?.name ? `Loaded. Salam, ${S.user.name}!` : 'Loaded'); }

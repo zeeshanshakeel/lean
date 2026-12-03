@@ -341,7 +341,7 @@ function workoutKcal(st) {
   const met = st.type === 'lifting' ? (st.intensity === 'vigorous' ? 6.0 : 3.5) : act.met;
   const est = met * wkg * (+st.duration_min || 0) / 60;
   const entered = num(st.kcal_entered);
-  return { met, wkg, est, entered: entered > 0 ? entered : null, used: entered > 0 ? entered * MACHINE_FACTOR : est };
+  return { met, wkg, est, entered: entered > 0 ? entered : null, used: entered > 0 ? entered : est }; // what you enter is what counts
 }
 function openWorkout(edit) {
   const st = edit ? { ...edit, sets: (edit.sets || []).map(s => ({ ...s })), kcal_entered: edit.kcal_entered ?? '' } : { type: 'cardio', activity: 'walk_brisk', duration_min: 60, intensity: 'moderate', kcal_entered: '', notes: '', sets: [] };
@@ -351,11 +351,11 @@ function openWorkout(edit) {
     const groups = [...new Set(st.sets.map(s => s.exercise))];
     return `<div class="sheet-title"><h2>${edit ? 'Edit workout' : 'Workout'}</h2><span class="pill">${esc(dateLabel(edit ? dayOf(edit.ts) : UI.day))}</span></div>
       ${chips('wtype', [['cardio', 'Cardio'], ['lifting', 'Lifting']], st.type)}
-      ${cardio ? `<div style="margin-top:12px">${chips('activity', ACTIVITIES.filter(a => a.kind === 'cardio').map(a => [a.id, a.short]), st.activity)}</div>` : ''}
+      ${cardio ? `<div style="margin-top:12px">${chips('activity', ACTIVITIES.filter(a => a.kind === 'cardio' && (!a.extra || a.id === st.activity)).map(a => [a.id, a.short]), st.activity)}</div>` : ''}
       <div class="row" style="justify-content:center;gap:10px;margin-top:6px"><div class="bignum"><input id="wd" data-f="duration_min" inputmode="numeric" value="${st.duration_min || ''}" placeholder="0" aria-label="Minutes"><span class="u">min</span></div></div>
       <div style="display:flex;justify-content:center">${chips('dur', [[20, '20'], [30, '30'], [45, '45'], [60, '60']], st.duration_min, 'center')}</div>
       <div class="field" style="margin-top:12px"><label>Intensity</label>${cardio ? chips('intensity', [['easy', 'Easy'], ['moderate', 'Moderate'], ['hard', 'Hard']], st.intensity) : chips('intensity', [['moderate', 'Moderate'], ['vigorous', 'Vigorous']], st.intensity === 'vigorous' ? 'vigorous' : 'moderate')}</div>
-      ${cardio ? field('wk', 'Machine or watch calories <span class="dim">(optional)</span>', st.kcal_entered, 'data-f="kcal_entered" inputmode="numeric" placeholder="Leave empty to estimate"') : ''}
+      ${cardio ? field('wk', 'Calories burned <span class="dim">(from your watch or machine, optional)</span>', st.kcal_entered, 'data-f="kcal_entered" inputmode="numeric" placeholder="Leave empty to estimate"') : ''}
       <div class="note" id="west" style="margin-top:12px"></div>
       ${!cardio ? `<div id="sets" style="margin-top:14px">${groups.map(ex => { const last = lastLift(ex, edit?.id); return `<div class="set-block"><div class="row between"><b>${esc(ex)}</b><button class="btn sm ghost" data-act="setAdd" data-ex="${esc(ex)}">${IS.plus} Set</button></div>
           ${last ? `<div class="tiny dim" style="margin:2px 0 6px">${esc(last.text)}</div>` : ''}
@@ -368,7 +368,7 @@ function openWorkout(edit) {
   const est = () => {
     const k = workoutKcal(st), el = $('#west'); if (!el) return;
     el.innerHTML = k.entered
-      ? `Machine says <b>${fmt(k.entered)}</b> kcal. Counting <b>${fmt(k.used)}</b> (× ${MACHINE_FACTOR}, machines and watches run high).`
+      ? `Counting <b>${fmt(k.entered)}</b> kcal, exactly as you entered it.`
       : `≈ <b>${fmt(k.est)} kcal</b> (MET ${k.met} × ${fmtW(k.wkg, 1)} ${wu()} × ${fmt1((+st.duration_min || 0) / 60)} h). ${st.type === 'cardio' ? `Counts toward your ${T().cardio_min_per_day} min.` : ''}`;
   };
   const redraw = () => { openSheet(draw(), opts); est(); };
